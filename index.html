@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <title>Wonsz Rzeczny Nieskończony</title>
+  <style>
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align: center; background:#1a1a1a; color: white; margin: 0; overflow: hidden; }
+    
+    #overlay { 
+        position: fixed; top: 0; left: 0; width: 100%; height: 100%; 
+        background: rgba(0,0,0,0.9); z-index: 100; 
+        display: flex; flex-direction: column; justify-content: center; align-items: center; 
+    }
+    #overlay h1 { font-size: 60px; margin: 10px; color: #40c057; text-shadow: 0 0 20px #2b8a3e; }
+    .score-display { font-size: 24px; margin-bottom: 20px; color: #fab005; }
+
+    #game-container { 
+        position: relative; width: 1000px; height: 650px; background: #25262b; 
+        margin: 10px auto; border: 4px solid #373a40; border-radius: 15px; 
+        overflow: hidden; box-shadow: 0 0 50px rgba(0,0,0,0.5); 
+    }
+    
+    .tile { 
+        position: absolute; padding: 10px 15px; background: #fff; color: #333; 
+        border: 2px solid #ccc; border-radius: 8px; font-size: 14px; font-weight: bold; 
+        z-index: 10; pointer-events: none; white-space: nowrap; box-shadow: 2px 2px 5px rgba(0,0,0,0.2);
+    }
+    .selected { background: #d0ebff; border-color: #228be6; transform: scale(1.1); }
+    
+    /* Segmenty ciała (zielone) */
+    .snake-part { position: absolute; width: 20px; height: 20px; border-radius: 4px; z-index: 5; }
+    .snake-body { background: #40c057; }
+
+    /* GŁOWA - NAPRAWIONA (bez zielonego tła) */
+    .snake-head { 
+        background-image: url('pat1.png'); background-size: contain; background-repeat: no-repeat;
+        background-position: center; background-color: transparent; /* Wymuszenie przezroczystości */
+        width: 60px; height: 60px; z-index: 20;
+        margin-left: -20px; margin-top: -20px;
+    }
+    
+    .snake-head.eating { 
+        background-image: url('pat2.png'); width: 80px; height: 80px;
+        margin-left: -25px; margin-top: -25px;
+        background-color: transparent;
+    }
+    
+    button { 
+        padding: 15px 40px; font-size: 20px; cursor: pointer; background: #40c057; 
+        color: white; border: none; border-radius: 10px; font-weight: bold;
+    }
+
+    /* HUD - Usunięto info o prędkości */
+    #hud { font-size: 20px; margin: 10px; font-weight: bold; color: #40c057; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+<div id="overlay">
+  <h1 id="status-text">Wonsz Rzeczny</h1>
+  <div id="score-info" class="score-display hidden">
+    Twój wynik: <span id="last-score">0</span> pkt<br>
+    Najlepszy wynik: <span id="high-score">0</span> pkt
+  </div>
+  <button id="main-btn" onclick="startGame()">NOWA GRA (Enter)</button>
+</div>
+
+<div id="hud">Wynik: <span id="current-score">0</span></div>
+
+<div id="game-ui" class="hidden">
+  <div id="game-container">
+    <div id="grid"></div>
+  </div>
+</div>
+
+<script>
+const eatSound = new Audio('eat.mp3');
+
+// Baza prostych kategorii
+const masterCategories = [
+    { name: "Owoce", words: ["Jabłko","Banan","Gruszka","Śliwka"] },
+    { name: "Kolory", words: ["Czerwony","Niebieski","Zielony","Żółty"] },
+    { name: "Zwierzęta", words: ["Pies","Kot","Lew","Tygrys"] },
+    { name: "Sporty", words: ["Tenis","Siatkówka","Bieganie","Pływanie"] },
+    { name: "Planety", words: ["Mars","Jowisz","Saturn","Wenus"] },
+    { name: "Meble", words: ["Krzesło","Szafa","Łóżko","Stół"] },
+    { name: "Pojazdy", words: ["Auto","Rower","Statek","Pociąg"] },
+    { name: "Sztućce", words: ["Nóż","Widelec","Łyżka","Łyżeczka"] },
+    { name: "Ubrania", words: ["Spodnie","Bluza","Buty","Czapka"] },
+    { name: "Drzewa", words: ["Dąb","Sosna","Brzoza","Klon"] },
+    { name: "Napoje", words: ["Woda","Sok","Kawa","Herbata"] },
+    { name: "Warzywa", words: ["Marchew","Pomidor","Ogórek","Cebula"] },
+    { name: "Elektronika", words: ["Telefon","Laptop","Tablet","Monitor"] },
+    { name: "Pogoda", words: ["Słońce","Deszcz","Śnieg","Wiatr"] },
+    { name: "Zawody", words: ["Lekarz","Strażak","Policjant","Kucharz"] },
+    { name: "Muzyka", words: ["Gitara","Pianino","Perkusja","Flet"] }
+];
+
+let activeWords = [];
+let usedCategories = [];
+let selected = [];
+let score = 0;
+let snake = [];
+let direction = {x: 20, y: 0};
+let nextDirection = {x: 20, y: 0};
+let gameInterval;
+const initialInterval = 130; // Bazowy interwał w ms (prędkość 1.0)
+let speedMultiplier = 1.0; // Mnożnik prędkości
+let isEating = false;
+let isGameActive = false;
+
+function startGame() {
+    isGameActive = true;
+    score = 0;
+    speedMultiplier = 1.0; // Reset mnożnika
+    usedCategories = [];
+    activeWords = [];
+    selected = [];
+    
+    document.getElementById("overlay").classList.add("hidden");
+    document.getElementById("game-ui").classList.remove("hidden");
+    document.getElementById("current-score").innerText = "0";
+    
+    // Na start wybierz 4 losowe kategorie
+    for(let i=0; i<4; i++) {
+        addNewCategory();
+    }
+    
+    initSnake();
+    runGame();
+}
+
+function addNewCategory() {
+    const available = masterCategories.filter(c => !usedCategories.includes(c.name));
+    if(available.length === 0) usedCategories = []; 
+    
+    const randomCat = available[Math.floor(Math.random() * available.length)];
+    usedCategories.push(randomCat.name);
+    
+    randomCat.words.forEach(w => {
+        let placed = false;
+        while(!placed) {
+            let x = Math.random() * 850 + 50;
+            let y = Math.random() * 550 + 50;
+            let overlap = activeWords.some(other => Math.sqrt(Math.pow(x-other.x,2)+Math.pow(y-other.y,2)) < 110);
+            if(!overlap) {
+                activeWords.push({word: w, category: randomCat.name, x, y});
+                placed = true;
+            }
+        }
+    });
+    renderWords();
+}
+
+function renderWords() {
+    const grid = document.getElementById("grid");
+    grid.innerHTML = "";
+    activeWords.forEach((item, index) => {
+        const div = document.createElement("div");
+        div.className = "tile" + (selected.includes(item) ? " selected" : "");
+        div.innerText = item.word;
+        div.style.left = item.x + "px";
+        div.style.top = item.y + "px";
+        grid.appendChild(div);
+    });
+}
+
+function initSnake() {
+    snake = [{x: 500, y: 320}, {x: 480, y: 320}, {x: 460, y: 320}];
+    direction = {x: 20, y: 0};
+    nextDirection = {x: 20, y: 0};
+}
+
+function runGame() {
+    if(gameInterval) clearInterval(gameInterval);
+    // Oblicz nowy interwał: bazowy / mnożnik. Im wyższy mnożnik, tym mniejszy interwał (szybciej).
+    const currentInterval = initialInterval / speedMultiplier;
+    gameInterval = setInterval(gameStep, currentInterval);
+}
+
+function gameStep() {
+    direction = nextDirection;
+    const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
+
+    if (head.x < 0) head.x = 980;
+    if (head.x >= 1000) head.x = 0;
+    if (head.y < 0) head.y = 630;
+    if (head.y >= 650) head.y = 0;
+
+    snake.unshift(head);
+    
+    let collidedIdx = -1;
+    activeWords.forEach((item, idx) => {
+        if (head.x < item.x + 80 && head.x + 20 > item.x &&
+            head.y < item.y + 40 && head.y + 20 > item.y) {
+            if (!selected.includes(item)) collidedIdx = idx;
+        }
+    });
+
+    if (collidedIdx !== -1) {
+        const item = activeWords[collidedIdx];
+        selected.push(item);
+        
+        eatSound.currentTime = 0;
+        eatSound.play().catch(() => {});
+        isEating = true;
+        setTimeout(() => isEating = false, 500);
+
+        if (selected.length === 4) {
+            checkAutomatic();
+        }
+    } else {
+        snake.pop();
+    }
+    drawSnake();
+    renderWords();
+}
+
+function checkAutomatic() {
+    const cat = selected[0].category;
+    const isCorrect = selected.every(i => i.category === cat);
+
+    if (isCorrect) {
+        score += 4;
+        document.getElementById("current-score").innerText = score;
+        
+        activeWords = activeWords.filter(i => !selected.includes(i));
+        const index = usedCategories.indexOf(cat);
+        if (index > -1) usedCategories.splice(index, 1);
+        
+        addNewCategory();
+        selected = [];
+        
+        // PRZYSPIESZENIE: Zwiększ mnożnik o 0.15
+        speedMultiplier += 0.15;
+        // Opcjonalnie: limit prędkości, żeby gra była możliwa (np. max mnożnik 4.0 -> interwał 32.5ms)
+        speedMultiplier = Math.min(4.0, speedMultiplier); 
+        
+        runGame(); // Restart interwału z nową prędkością
+    } else {
+        gameOver();
+    }
+}
+
+function gameOver() {
+    isGameActive = false;
+    clearInterval(gameInterval);
+    
+    const hi = localStorage.getItem("wonszHi") || 0;
+    if(score > hi) localStorage.setItem("wonszHi", score);
+    
+    document.getElementById("overlay").classList.remove("hidden");
+    document.getElementById("score-info").classList.remove("hidden");
+    document.getElementById("status-text").innerText = "KONIEC GRY!";
+    document.getElementById("last-score").innerText = score;
+    document.getElementById("high-score").innerText = localStorage.getItem("wonszHi");
+    document.getElementById("main-btn").innerText = "SPRÓBUJ PONOWNIE (Enter)";
+}
+
+function drawSnake() {
+    const container = document.getElementById("game-container");
+    document.querySelectorAll('.snake-part').forEach(e => e.remove());
+    snake.forEach((part, index) => {
+        const div = document.createElement("div");
+        
+        // Rozróżnienie klas dla głowy i ciała
+        if (index === 0) {
+            div.className = "snake-part snake-head";
+            if (isEating) div.classList.add("eating");
+        } else {
+            div.className = "snake-part snake-body";
+        }
+        
+        div.style.left = part.x + "px"; div.style.top = part.y + "px";
+        container.appendChild(div);
+    });
+}
+
+window.addEventListener("keydown", e => {
+    if (!isGameActive && e.key === "Enter") startGame();
+    if (!isGameActive) return;
+    
+    switch(e.key.toLowerCase()) {
+        case "arrowup": case "w": if(direction.y === 0) nextDirection = {x: 0, y: -20}; break;
+        case "arrowdown": case "s": if(direction.y === 0) nextDirection = {x: 0, y: 20}; break;
+        case "arrowleft": case "a": if(direction.x === 0) nextDirection = {x: -20, y: 0}; break;
+        case "arrowright": case "d": if(direction.x === 0) nextDirection = {x: 20, y: 0}; break;
+    }
+});
+</script>
+</body>
+</html>
